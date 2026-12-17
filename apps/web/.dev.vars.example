@@ -1,0 +1,5 @@
+AUTH_ISSUER=http://localhost:8787
+AUTH_CLIENT_ID=moxie-blog
+AUTH_CLIENT_SECRET=
+AUTH_REDIRECT_URI=http://localhost:4321/auth/callback
+API_ORIGIN=http://127.0.0.1:8788

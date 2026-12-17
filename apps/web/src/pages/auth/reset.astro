@@ -1,0 +1,28 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import ResetForm from '../../components/ResetForm';
+import { getMessages } from '../../i18n/locales';
+import { detectLocale } from '../../lib/locale';
+
+const locale = detectLocale(Astro.request);
+Astro.cookies.set('moxie_locale', locale, { path: '/', maxAge: 60 * 60 * 24 * 365, sameSite: 'lax' });
+const m = getMessages(locale);
+const token = Astro.url.searchParams.get('token') ?? '';
+---
+<BaseLayout locale={locale} title={m.auth.resetTitle} noindex={true}>
+  <main id="main" class="auth-page">
+    <div class="auth-shell">
+      <a class="brand auth-brand" href={`/?lang=${locale}`}>
+        <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 15.5c1.8-1.3 3.2-4.6 4-7 1 2.4 2.2 5.7 4 7" stroke-linecap="round"/></svg>
+        <span>Moxie</span>
+      </a>
+      <div class="auth-card">
+        <p class="eyebrow">{m.nav.signIn}</p>
+        <h1>{m.auth.resetTitle}</h1>
+        <p class="auth-note muted">{m.auth.resetNote}</p>
+        <ResetForm client:load locale={locale} token={token} labels={{ newPassword: m.auth.newPassword, repeat: m.auth.repeat, resetTitle: m.auth.resetTitle, missingReset: m.auth.missingReset, resetDone: m.auth.resetDone, errors: m.errors as unknown as Record<string,string> }} />
+      </div>
+      <a class="auth-back muted" href={`/auth/login/?lang=${locale}`}>{m.auth.backHome}</a>
+    </div>
+  </main>
+</BaseLayout>

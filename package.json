@@ -1,0 +1,13 @@
+{
+  "name": "moxie-blog",
+  "private": true,
+  "packageManager": "pnpm@10.28.2",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @moxie-blog/api --filter @moxie-blog/web dev",
+    "dev:api": "pnpm --filter @moxie-blog/api dev",
+    "dev:web": "pnpm --filter @moxie-blog/web dev",
+    "build": "pnpm --filter @moxie-blog/api build && pnpm --filter @moxie-blog/web build",
+    "check": "pnpm --filter @moxie-blog/api check && pnpm --filter @moxie-blog/web check",
+    "test": "pnpm --filter @moxie-blog/api test"
+  }
+}

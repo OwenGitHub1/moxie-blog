@@ -1,0 +1,43 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import AuthForm from '../../components/AuthForm';
+import { getMessages } from '../../i18n/locales';
+import { detectLocale } from '../../lib/locale';
+
+const locale = detectLocale(Astro.request);
+Astro.cookies.set('moxie_locale', locale, { path: '/', maxAge: 60 * 60 * 24 * 365, sameSite: 'lax' });
+const m = getMessages(locale);
+const mode = Astro.url.searchParams.get('mode') === 'register' ? 'register' : 'login';
+const returnTo = Astro.url.searchParams.get('returnTo') ?? '/app/';
+const error = Astro.url.searchParams.get('error');
+const reset = Astro.url.searchParams.get('reset');
+---
+<BaseLayout locale={locale} title={mode === 'register' ? m.auth.registerTitle : m.auth.signInTitle} noindex={true}>
+  <main id="main" class="auth-page">
+    <div class="auth-shell">
+      <a class="brand auth-brand" href={`/?lang=${locale}`}>
+        <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"/>
+          <path d="M8 15.5c1.8-1.3 3.2-4.6 4-7 1 2.4 2.2 5.7 4 7" stroke-linecap="round"/>
+        </svg>
+        <span>Moxie</span>
+      </a>
+      <div class="auth-card">
+        <p class="eyebrow">{mode === 'register' ? m.auth.registerTitle : m.auth.signInTitle}</p>
+        <h1>{mode === 'register' ? m.auth.registerTitle : m.auth.signInTitle}</h1>
+        <p class="auth-note muted">{mode === 'register' ? m.auth.registerNote : m.auth.signInNote}</p>
+        {error && <p class="form-error" role="alert">{m.errors.auth_unavailable}</p>}
+        {reset && <p class="form-ok" role="status">{m.auth.resetDone}</p>}
+        <AuthForm client:load locale={locale} initialMode={mode} returnTo={returnTo} labels={{
+          identifier: m.auth.identifier, email: m.auth.email, username: m.auth.username, password: m.auth.password,
+          repeat: m.auth.repeat, signIn: m.auth.signIn, register: m.auth.register, forgot: m.auth.forgot,
+          noAccount: m.auth.noAccount, haveAccount: m.auth.haveAccount, goRegister: m.auth.goRegister, goSignIn: m.auth.goSignIn,
+          or: m.auth.or, google: m.auth.google,
+          checkEmailTitle: m.auth.checkEmailTitle, checkEmailNote: m.auth.checkEmailNote,
+          errors: m.errors as unknown as Record<string, string>,
+        }} />
+      </div>
+      <a class="auth-back muted" href={`/?lang=${locale}`}>{m.auth.backHome}</a>
+    </div>
+  </main>
+</BaseLayout>

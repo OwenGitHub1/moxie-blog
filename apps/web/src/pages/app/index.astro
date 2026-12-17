@@ -1,0 +1,49 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import JournalApp from '../../components/JournalApp';
+import { getMessages } from '../../i18n/locales';
+import { detectLocale } from '../../lib/locale';
+import { getSession } from '../../server/auth';
+
+const session = await getSession(Astro);
+if (!session) {
+  return Astro.redirect('/auth/login/?returnTo=' + encodeURIComponent('/app/'));
+}
+const locale = detectLocale(Astro.request);
+Astro.cookies.set('moxie_locale', locale, { path: '/', maxAge: 60 * 60 * 24 * 365, sameSite: 'lax' });
+const m = getMessages(locale);
+const user = { name: session.user.name || session.user.username || session.user.email, picture: session.user.picture, email: session.user.email };
+---
+<BaseLayout locale={locale} title={m.app.journal} noindex={true}>
+  <JournalApp client:load locale={locale} user={user} labels={{
+    journal: m.app.journal,
+    newEntry: m.app.newEntry,
+    search: m.app.search,
+    all: m.app.all,
+    pinned: m.app.pinned,
+    tags: m.app.tags,
+    stats: m.app.stats,
+    emptyTitle: m.app.emptyTitle,
+    emptyBody: m.app.emptyBody,
+    emptyAction: m.app.emptyAction,
+    noResults: m.app.noResults,
+    delete: m.app.delete,
+    pin: m.app.pin,
+    unpin: m.app.unpin,
+    save: m.app.save,
+    saving: m.app.saving,
+    saved: m.app.saved,
+    unsaved: m.app.unsaved,
+    titlePlaceholder: m.app.titlePlaceholder,
+    bodyPlaceholder: m.app.bodyPlaceholder,
+    mood: m.app.mood,
+    addTag: m.app.addTag,
+    tagPlaceholder: m.app.tagPlaceholder,
+    confirmDelete: m.app.confirmDelete,
+    lastEdited: m.app.lastEdited,
+    words: m.app.words,
+    moods: m.app.moods as unknown as Record<string, string>,
+    profile: m.app.profile,
+    signOut: m.nav.signOut,
+  }} />
+</BaseLayout>

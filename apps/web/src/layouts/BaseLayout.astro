@@ -1,0 +1,78 @@
+---
+import '../styles/global.css';
+import { getMessages } from '../i18n/locales';
+import { localeMeta, type Locale } from '../i18n/config';
+
+interface Props {
+  locale: Locale;
+  title?: string;
+  description?: string;
+  noindex?: boolean;
+}
+const { locale, title, description, noindex = false } = Astro.props;
+const m = getMessages(locale);
+const meta = localeMeta[locale];
+const pageTitle = title ? `${title} · Moxie` : m.meta.title;
+const pageDesc = description ?? m.meta.description;
+const canonical = new URL(Astro.url.pathname, Astro.url.origin).toString();
+---
+<!doctype html>
+<html lang={locale} dir={meta.dir}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{pageTitle}</title>
+    <meta name="description" content={pageDesc} />
+    <link rel="canonical" href={canonical} />
+    <meta property="og:title" content={pageTitle} />
+    <meta property="og:description" content={pageDesc} />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="theme-color" content="#f7f5f1" />
+    {noindex && <meta name="robots" content="noindex,nofollow" />}
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='none' stroke='%236b7c5e' stroke-width='2'/%3E%3Cpath d='M11 20.5c2.2-1.6 4.2-5.8 5-9 1 3.2 2.8 7.4 5 9' fill='none' stroke='%236b7c5e' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E" />
+    <script is:inline>
+      (() => {
+        try {
+          const t = localStorage.getItem('moxie_theme');
+          const dark = t ? t === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+          document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        } catch {}
+      })();
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <slot />
+    <script is:inline>
+      (() => {
+        const root = document.documentElement;
+        const btn = document.querySelector('[data-theme-toggle]');
+        const syncIcon = () => {
+          if (!btn) return;
+          const dark = root.dataset.theme === 'dark';
+          btn.setAttribute('aria-pressed', String(dark));
+          btn.innerHTML = dark
+            ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M4.2 4.2l1.8 1.8M18 18l1.8 1.8M2.5 12H5M19 12h2.5M4.2 19.8 6 18M18 6l1.8-1.8"/></svg>'
+            : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 1 0 9.8 9.8Z"/></svg>';
+        };
+        syncIcon();
+        btn?.addEventListener('click', () => {
+          const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+          root.dataset.theme = next;
+          try { localStorage.setItem('moxie_theme', next); } catch {}
+          syncIcon();
+        });
+        document.querySelectorAll('[data-locale-select]').forEach((el) => {
+          el.addEventListener('change', (e) => {
+            const v = e.target.value;
+            document.cookie = 'moxie_locale=' + encodeURIComponent(v) + '; Path=/; Max-Age=31536000; SameSite=Lax';
+            const url = new URL(location.href);
+            url.searchParams.set('lang', v);
+            location.href = url.toString();
+          });
+        });
+      })();
+    </script>
+  </body>
+</html>

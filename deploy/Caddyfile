@@ -1,0 +1,6 @@
+# Example: expose moxie api behind auth gateway domain (preferred: use login-service gateway route instead).
+# If serving API directly:
+#
+# moxie-api.example.com {
+#   reverse_proxy 127.0.0.1:8796
+# }
