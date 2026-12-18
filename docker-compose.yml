@@ -1,7 +1,8 @@
 services:
-  api:
+  moxie-api:
     build:
       context: ./apps/api
+    container_name: moxie-api
     restart: unless-stopped
     env_file:
       - ./apps/api/.env

@@ -1,18 +1,15 @@
 FROM node:24-alpine AS build
 WORKDIR /app
-RUN corepack enable
-COPY package.json ./
-RUN pnpm install --no-frozen-lockfile
-COPY tsconfig.json ./
+COPY package.json tsconfig.json ./
+RUN npm install --no-frozen-lockfile --no-audit --no-fund
 COPY src ./src
-RUN pnpm run build
+RUN npm run build
 
 FROM node:24-alpine
 WORKDIR /app
 ENV NODE_ENV=production
-RUN corepack enable
 COPY package.json ./
-RUN pnpm install --prod --no-frozen-lockfile && pnpm store prune
+RUN npm install --omit=dev --no-frozen-lockfile --no-audit --no-fund --ignore-scripts
 COPY --from=build /app/dist ./dist
 RUN mkdir -p /app/data
 EXPOSE 8788

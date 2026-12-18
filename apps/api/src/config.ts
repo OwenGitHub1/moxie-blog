@@ -10,9 +10,9 @@ export interface Config {
 }
 
 export function loadConfig(): Config {
-  const authIssuer = (process.env.AUTH_ISSUER ?? '').replace(/\/$/, '');
-  const authJwksUrl =
-    process.env.AUTH_JWKS_URL ?? (authIssuer ? `${authIssuer}/.well-known/jwks.json` : '');
+  const authIssuer = (process.env.AUTH_ISSUER ?? '').trim().replace(/\/$/, '');
+  const jwksOverride = (process.env.AUTH_JWKS_URL ?? '').trim();
+  const authJwksUrl = jwksOverride || (authIssuer ? `${authIssuer}/.well-known/jwks.json` : '');
   return {
     port: Number(process.env.PORT ?? 8788),
     dbPath: resolve(process.env.DB_PATH ?? './data/moxie.db'),

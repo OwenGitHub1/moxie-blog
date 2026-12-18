@@ -121,26 +121,33 @@ Build-time:
 
 ## Deploy
 
-### API (VPS / Docker)
+### API (VPS · Docker / Kiri)
 
 ```bash
 cp apps/api/.env.example apps/api/.env
-# set AUTH_ISSUER/AUTH_CLIENT_ID and a persistent DB_PATH mount
-docker compose up -d --build
+# set AUTH_ISSUER / AUTH_CLIENT_ID (AUTH_JWKS_URL optional; empty = derive from issuer)
+docker compose up -d --build        # or: kiri compose up -d --build
+curl http://127.0.0.1:8796/api/health
 ```
 
 ### Web (Cloudflare Worker)
 
 ```bash
 cd apps/web
-cp .env.example .env
-# set PUBLIC_API_URL/SITE_URL for build
 pnpm build
+npx wrangler deploy                 # uses wrangler.jsonc (custom domain + assets binding)
 npx wrangler secret put AUTH_CLIENT_SECRET
-npx wrangler deploy
 ```
 
-Register the production redirect URI (`https://<your-domain>/auth/callback`) in login-service and add a gateway route (e.g. `/moxie-api` → `http://127.0.0.1:<port>`) or proxy directly via Caddy.
+`apps/web/public/.assetsignore` excludes `_worker.js` from the static asset upload.
+`AUTH_CLIENT_SECRET` is a server-side Worker secret; never put it in `vars` or a `PUBLIC_*` variable.
+
+### login-service
+
+1. Register the app with `POST /admin/apps` (`client_id: "moxie-blog"`, `redirect_uris` including `<origin>/auth/callback`).
+2. Create the client secret with `POST /admin/apps/moxie-blog/secret` and store it as the Worker secret above (headless API access requires a secret).
+3. Add a gateway route: `path_prefix: "/moxie-api"`, `upstream: "http://127.0.0.1:8796/"`, `strip_prefix: true`, `auth: "none"` — the API validates Bearer JWTs itself via JWKS.
+4. Add the site host to `TURNSTILE_ALLOWED_HOSTS` in login-service `.env`, and make sure the Turnstile widget authorizes the host (adding the root domain covers its subdomains). The BFF forwards Turnstile tokens with the matching `action` (`login`, `register`, `forgot`, `reset`) and `cdata` = client id.
 
 ## License
 

@@ -23,6 +23,7 @@ export default function AuthForm({ locale, initialMode, returnTo, labels }: { lo
   const [turnstileToken, setTurnstileToken] = useState('');
   const [turnstileSiteKey, setTurnstileSiteKey] = useState('');
   const [turnstileRequired, setTurnstileRequired] = useState(false);
+  const [clientId, setClientId] = useState('');
   const [turnstileKey, setTurnstileKey] = useState(0);
 
   useEffect(() => {
@@ -33,6 +34,7 @@ export default function AuthForm({ locale, initialMode, returnTo, labels }: { lo
         const enabled = Boolean(cfg?.turnstile?.enabled && siteKey);
         setTurnstileSiteKey(enabled ? siteKey : '');
         setTurnstileRequired(Boolean(cfg?.turnstile?.required && enabled));
+        setClientId(typeof cfg?.client_id === 'string' ? cfg.client_id : '');
       })
       .catch(() => {});
   }, []);
@@ -89,8 +91,8 @@ export default function AuthForm({ locale, initialMode, returnTo, labels }: { lo
   return (
     <div className="auth-form-wrap">
       <div className="auth-tabs" role="tablist" aria-label="Auth mode">
-        <button type="button" role="tab" aria-selected={mode === 'login'} className={`auth-tab ${mode === 'login' ? 'active' : ''}`} onClick={() => { setMode('login'); setError(''); }}>{labels.signIn}</button>
-        <button type="button" role="tab" aria-selected={mode === 'register'} className={`auth-tab ${mode === 'register' ? 'active' : ''}`} onClick={() => { setMode('register'); setError(''); }}>{labels.register}</button>
+        <button type="button" role="tab" aria-selected={mode === 'login'} className={`auth-tab ${mode === 'login' ? 'active' : ''}`} onClick={() => { setMode('login'); setError(''); setTurnstileToken(''); }}>{labels.signIn}</button>
+        <button type="button" role="tab" aria-selected={mode === 'register'} className={`auth-tab ${mode === 'register' ? 'active' : ''}`} onClick={() => { setMode('register'); setError(''); setTurnstileToken(''); }}>{labels.register}</button>
       </div>
 
       <a className="btn ghost auth-google" href={`/api/auth/google?returnTo=${encodeURIComponent(returnTo)}`}>
@@ -129,9 +131,9 @@ export default function AuthForm({ locale, initialMode, returnTo, labels }: { lo
           </label>
         )}
 
-        {turnstileSiteKey && (
+        {turnstileSiteKey && clientId && (
           <div className="turnstile-wrap">
-            <TurnstileWidget key={String(turnstileKey)} siteKey={turnstileSiteKey} onVerify={setTurnstileToken} />
+            <TurnstileWidget key={`${mode}-${String(turnstileKey)}`} siteKey={turnstileSiteKey} action={mode === 'login' ? 'login' : 'register'} cdata={clientId} onVerify={setTurnstileToken} />
           </div>
         )}
 
@@ -146,10 +148,10 @@ export default function AuthForm({ locale, initialMode, returnTo, labels }: { lo
         {mode === 'login' ? (
           <>
             <a className="link-muted" href={`/auth/forgot/?lang=${locale}`}>{labels.forgot}</a>
-            <p className="muted">{labels.noAccount} <button type="button" className="link-accent" onClick={() => { setMode('register'); setError(''); }}>{labels.goRegister}</button></p>
+            <p className="muted">{labels.noAccount} <button type="button" className="link-accent" onClick={() => { setMode('register'); setError(''); setTurnstileToken(''); }}>{labels.goRegister}</button></p>
           </>
         ) : (
-          <p className="muted">{labels.haveAccount} <button type="button" className="link-accent" onClick={() => { setMode('login'); setError(''); }}>{labels.goSignIn}</button></p>
+          <p className="muted">{labels.haveAccount} <button type="button" className="link-accent" onClick={() => { setMode('login'); setError(''); setTurnstileToken(''); }}>{labels.goSignIn}</button></p>
         )}
       </div>
     </div>

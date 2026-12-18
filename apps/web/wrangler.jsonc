@@ -1,9 +1,13 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "moxie-blog",
+  "main": "./dist/_worker.js/index.js",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
   "assets": {
+    "directory": "./dist",
     "binding": "ASSETS"
   },
   "observability": {
@@ -13,8 +17,14 @@
     "AUTH_ISSUER": "https://auth.owenonline.uk",
     "AUTH_CLIENT_ID": "moxie-blog",
     "API_ORIGIN": "https://auth.owenonline.uk/moxie-api"
-  }
-  // AUTH_CLIENT_SECRET is a server-side secret:
+  },
+  "routes": [
+    {
+      "pattern": "moxie.owenonline.uk",
+      "custom_domain": true
+    }
+  ]
+  // AUTH_CLIENT_SECRET is a Worker secret (server-side only):
   //   wrangler secret put AUTH_CLIENT_SECRET
-  // Do NOT put it in vars or any PUBLIC_/VITE_ variable.
+  // Never put it in vars or any PUBLIC_/VITE_ variable.
 }

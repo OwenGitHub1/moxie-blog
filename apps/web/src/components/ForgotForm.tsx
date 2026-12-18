@@ -11,6 +11,7 @@ export default function ForgotForm({ labels }: { locale: string; labels: Labels 
   const [turnstileToken, setTurnstileToken] = useState('');
   const [turnstileSiteKey, setTurnstileSiteKey] = useState('');
   const [turnstileRequired, setTurnstileRequired] = useState(false);
+  const [clientId, setClientId] = useState('');
 
   useEffect(() => {
     fetch('/api/auth/config').then(r=>r.json()).then((cfg:any) => {
@@ -18,6 +19,7 @@ export default function ForgotForm({ labels }: { locale: string; labels: Labels 
       const enabled = Boolean(cfg?.turnstile?.enabled && siteKey);
       setTurnstileSiteKey(enabled ? siteKey : '');
       setTurnstileRequired(Boolean(cfg?.turnstile?.required && enabled));
+      setClientId(typeof cfg?.client_id === 'string' ? cfg.client_id : '');
     }).catch(() => {});
   }, []);
 
@@ -48,7 +50,7 @@ export default function ForgotForm({ labels }: { locale: string; labels: Labels 
         <span>{labels.email}</span>
         <input className="input" type="email" value={email} onChange={(e:any)=>setEmail(e.target.value)} required autoComplete="email" />
       </label>
-      {turnstileSiteKey && <div className="turnstile-wrap"><TurnstileWidget siteKey={turnstileSiteKey} onVerify={setTurnstileToken} /></div>}
+      {turnstileSiteKey && clientId && <div className="turnstile-wrap"><TurnstileWidget siteKey={turnstileSiteKey} action="forgot" cdata={clientId} onVerify={setTurnstileToken} /></div>}
       {error && <p className="form-error" role="alert">{error}</p>}
       <button className="btn solid auth-submit" type="submit" disabled={pending}>{pending ? '…' : labels.sendReset}</button>
     </form>

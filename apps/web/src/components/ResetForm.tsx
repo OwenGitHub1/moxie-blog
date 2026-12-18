@@ -11,6 +11,7 @@ export default function ResetForm({ locale, token, labels }: { locale: string; t
   const [turnstileToken, setTurnstileToken] = useState('');
   const [turnstileSiteKey, setTurnstileSiteKey] = useState('');
   const [turnstileRequired, setTurnstileRequired] = useState(false);
+  const [clientId, setClientId] = useState('');
 
   useEffect(() => {
     fetch('/api/auth/config').then(r=>r.json()).then((cfg:any) => {
@@ -18,6 +19,7 @@ export default function ResetForm({ locale, token, labels }: { locale: string; t
       const enabled = Boolean(cfg?.turnstile?.enabled && siteKey);
       setTurnstileSiteKey(enabled ? siteKey : '');
       setTurnstileRequired(Boolean(cfg?.turnstile?.required && enabled));
+      setClientId(typeof cfg?.client_id === 'string' ? cfg.client_id : '');
     }).catch(() => {});
   }, []);
 
@@ -41,7 +43,7 @@ export default function ResetForm({ locale, token, labels }: { locale: string; t
     <form className="auth-form" onSubmit={submit}>
       <label className="field"><span>{labels.newPassword}</span><input className="input" type="password" value={pwd} onChange={(e:any)=>setPwd(e.target.value)} required autoComplete="new-password" /></label>
       <label className="field"><span>{labels.repeat}</span><input className="input" type="password" value={repeat} onChange={(e:any)=>setRepeat(e.target.value)} required autoComplete="new-password" /></label>
-      {turnstileSiteKey && <div className="turnstile-wrap"><TurnstileWidget siteKey={turnstileSiteKey} onVerify={setTurnstileToken} /></div>}
+      {turnstileSiteKey && clientId && <div className="turnstile-wrap"><TurnstileWidget siteKey={turnstileSiteKey} action="reset" cdata={clientId} onVerify={setTurnstileToken} /></div>}
       {error && <p className="form-error" role="alert">{error}</p>}
       <button className="btn solid auth-submit" type="submit" disabled={pending}>{pending ? '…' : labels.resetTitle}</button>
     </form>

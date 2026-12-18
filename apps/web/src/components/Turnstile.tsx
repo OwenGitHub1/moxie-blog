@@ -3,6 +3,8 @@ import { useEffect, useRef } from 'react';
 interface TurnstileApi {
   render(container: HTMLElement, options: {
     sitekey: string;
+    action?: string;
+    cdata?: string;
     callback?: (token: string) => void;
     'expired-callback'?: () => void;
     'error-callback'?: () => void;
@@ -33,7 +35,7 @@ function loadTurnstile(): Promise<TurnstileApi> {
   return loader;
 }
 
-export function TurnstileWidget({ siteKey, onVerify }: { siteKey: string; onVerify: (token: string) => void; }) {
+export function TurnstileWidget({ siteKey, action, cdata, onVerify }: { siteKey: string; action: string; cdata: string; onVerify: (token: string) => void; }) {
   const ref = useRef<HTMLDivElement>(null);
   const cb = useRef(onVerify);
   cb.current = onVerify;
@@ -45,12 +47,14 @@ export function TurnstileWidget({ siteKey, onVerify }: { siteKey: string; onVeri
       if (cancelled || !ref.current) return;
       widgetId = turnstile.render(ref.current, {
         sitekey: siteKey,
+        action,
+        cdata,
         callback: (token) => cb.current(token),
         'expired-callback': () => { cb.current(''); if (widgetId) try { turnstile.reset(widgetId); } catch {} },
         'error-callback': () => { cb.current(''); },
       });
     }).catch(() => { if (!cancelled) cb.current(''); });
     return () => { cancelled = true; const t = window.turnstile; if (widgetId && t) try { t.remove(widgetId); } catch {} };
-  }, [siteKey]);
+  }, [siteKey, action, cdata]);
   return <div ref={ref} className="turnstile-widget" />;
 }
