@@ -51,6 +51,9 @@ export default function AuthForm({ locale, initialMode, returnTo, labels }: { lo
       return;
     }
     setPending(true);
+    // window.umami is injected by the deferred tracker script (not in lib DOM types).
+    const w = window as unknown as { umami?: { track: (e: string, d?: Record<string, unknown>) => void } };
+    w.umami?.track('auth_submit', { mode });
     try {
       const endpoint = mode === 'login' ? '/api/auth/login' : '/api/auth/register';
       const payload: Record<string, unknown> = mode === 'login'

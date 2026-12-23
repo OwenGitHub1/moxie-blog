@@ -38,6 +38,11 @@ function wordCount(text: string) {
   return cjk + latin;
 }
 
+function track(event: string, data?: Record<string, unknown>) {
+  const w = window as unknown as { umami?: { track: (e: string, d?: Record<string, unknown>) => void } };
+  w.umami?.track(event, data);
+}
+
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, { ...init, headers: { 'content-type': 'application/json', ...(init?.headers || {}) } });
   if (!res.ok) {
@@ -108,6 +113,7 @@ export default function JournalApp({ locale, user, labels }: { locale: string; u
     if (dirty) await flushSave();
     try {
       const entry = await api<Entry>('/api/entries', { method: 'POST', body: JSON.stringify({ title: '', content: '' }) });
+      track('entry_create');
       setEntries(prev => [entry, ...prev]);
       setTotal(t => t + 1);
       openEntry(entry);
@@ -119,6 +125,7 @@ export default function JournalApp({ locale, user, labels }: { locale: string; u
     setSaving(true);
     try {
       const updated = await api<Entry>(`/api/entries/${activeId}`, { method: 'PATCH', body: JSON.stringify(patch) });
+      track('entry_save');
       setEntries(prev => prev.map(e => e.id === updated.id ? updated : e));
       setSavedAt(Date.now());
       setDirty(false);
