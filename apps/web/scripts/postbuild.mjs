@@ -45,6 +45,8 @@ await writeFile(
       name: 'moxie-blog',
       compatibilityDate: '2026-11-01',
       compatibilityFlags: ['nodejs_compat'],
+      workersDev: false,
+      previewUrls: false,
       observability: { enabled: true },
       assets: { notFoundHandling: '404-page', runWorkerFirst: ['/*'] },
       env: {
