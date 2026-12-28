@@ -10,7 +10,13 @@ import { openDatabase, backupDatabase } from '../src/db.js';
 import { parseListInt } from '../src/app.js';
 import {
   createEntry,
+  createFolder,
   deleteEntry,
+  deleteFolder,
+  exportFolders,
+  listFolders,
+  onThisDay,
+  updateFolder,
   emptyTrash,
   exportEntries,
   getEntry,
@@ -227,19 +233,110 @@ test('stats include streak and activity', () => {
   assert.equal(s.activity[s.activity.length - 1].count, 1);
 });
 
-test('export and import round-trip', () => {
+test('export and import round-trip (with folders)', () => {
   const db = openDatabase(':memory:');
-  createEntry(db, 'u', { title: 'A', content: 'first', tags: ['x'], mood: 'happy', entryDate: '2026-01-02' });
+  const journal = createFolder(db, 'u', { name: 'Journal' });
+  assert.ok(!('error' in journal));
+  const sub = createFolder(db, 'u', { name: '2026', parentId: journal.id });
+  assert.ok(!('error' in sub));
+  createEntry(db, 'u', { title: 'A', content: 'first', tags: ['x'], mood: 'happy', entryDate: '2026-01-02', folderId: sub.id });
   const exported = exportEntries(db, 'u');
   assert.equal(exported.length, 1);
+  assert.equal(exported[0].folderId, sub.id);
+  const exportedFolders = exportFolders(db, 'u');
+  assert.equal(exportedFolders.length, 2);
 
-  const imported = importEntries(db, 'u2', exported);
+  const imported = importEntries(db, 'u2', exported, exportedFolders);
   assert.equal(imported, 1);
   const list = listEntries(db, 'u2', {});
   assert.equal(list.total, 1);
   assert.equal(list.items[0].title, 'A');
   assert.equal(list.items[0].entryDate, '2026-01-02');
   assert.deepEqual(list.items[0].tags, ['x']);
+  const folders = listFolders(db, 'u2');
+  assert.equal(folders.length, 2);
+  const importedSub = folders.find((f) => f.name === '2026');
+  assert.ok(importedSub);
+  assert.equal(list.items[0].folderId, importedSub.id);
+  assert.equal(folders.find((f) => f.id === importedSub.parentId)?.name, 'Journal');
+});
+
+test('folders: nested CRUD, counts, move, delete keeps entries', () => {
+  const db = openDatabase(':memory:');
+  const root = createFolder(db, 'u', { name: 'Journal' });
+  assert.ok(!('error' in root));
+  const child = createFolder(db, 'u', { name: 'Travel', parentId: root.id });
+  assert.ok(!('error' in child));
+  const other = createFolder(db, 'u', { name: 'Work' });
+  assert.ok(!('error' in other));
+
+  const e1 = createEntry(db, 'u', { title: 'Root entry', folderId: root.id });
+  const e2 = createEntry(db, 'u', { title: 'Child entry', folderId: child.id });
+  const e3 = createEntry(db, 'u', { title: 'Unfiled' });
+  assert.equal(e1.folderId, root.id);
+  assert.equal(e3.folderId, null);
+
+  const folders = listFolders(db, 'u');
+  const rootF = folders.find((f) => f.id === root.id)!;
+  assert.equal(rootF.count, 1);
+  assert.equal(rootF.totalCount, 2);
+
+  // Parent folder view includes descendants by default; exact-only excludes them.
+  assert.equal(listEntries(db, 'u', { folderId: root.id }).total, 2);
+  assert.equal(listEntries(db, 'u', { folderId: root.id, includeSubfolders: false }).total, 1);
+  assert.equal(listEntries(db, 'u', { folderId: null }).total, 1);
+  assert.equal(listEntries(db, 'u', { folderId: other.id }).total, 0);
+
+  // Moving an entry between folders
+  const moved = updateEntry(db, 'u', e3.id, { folderId: child.id });
+  assert.equal(moved.status, 'ok');
+  assert.equal(listEntries(db, 'u', { folderId: child.id }).total, 2);
+
+  // Invalid folder ids are ignored (entry becomes unfiled) and never cross users
+  const foreign = createFolder(db, 'other-user', { name: 'Secret' });
+  assert.ok(!('error' in foreign));
+  const cross = createEntry(db, 'u', { title: 'x', folderId: foreign.id });
+  assert.equal(cross.folderId, null);
+
+  // Cycle / self-move rejected
+  const cycle = updateFolder(db, 'u', root.id, { parentId: child.id });
+  assert.ok('error' in cycle);
+  const self = updateFolder(db, 'u', root.id, { parentId: root.id });
+  assert.ok('error' in self);
+
+  // Rename + move under another folder
+  const renamed = updateFolder(db, 'u', child.id, { name: 'Trips', parentId: other.id });
+  assert.ok(!('error' in renamed));
+  assert.equal(renamed.name, 'Trips');
+  assert.equal(renamed.parentId, other.id);
+
+  // Deleting a folder moves its entries and subfolders to its parent; nothing is deleted.
+  const grandchild = createFolder(db, 'u', { name: '2026', parentId: child.id });
+  assert.ok(!('error' in grandchild));
+  createEntry(db, 'u', { title: 'Deep', folderId: grandchild.id });
+  assert.equal(deleteFolder(db, 'u', child.id), true);
+  assert.equal(deleteFolder(db, 'u', child.id), false);
+  assert.equal(getEntry(db, 'u', e2.id)?.folderId, other.id);
+  assert.equal(listFolders(db, 'u').find((f) => f.id === grandchild.id)?.parentId, other.id);
+  assert.equal(listEntries(db, 'u', {}).total, 5);
+});
+
+test('on this day returns previous years only', () => {
+  const db = openDatabase(':memory:');
+  createEntry(db, 'u', { title: 'Last year', entryDate: '2025-06-15' });
+  createEntry(db, 'u', { title: 'Two years ago', entryDate: '2024-06-15' });
+  createEntry(db, 'u', { title: 'This year', entryDate: '2026-06-15' });
+  createEntry(db, 'u', { title: 'Other day', entryDate: '2025-06-16' });
+  const items = onThisDay(db, 'u', new Date(2026, 5, 15));
+  assert.deepEqual(items.map((e) => e.title), ['Last year', 'Two years ago']);
+});
+
+test('sorting orders entries', () => {
+  const db = openDatabase(':memory:');
+  const a = createEntry(db, 'u', { title: 'Bravo', entryDate: '2026-01-01' });
+  const b = createEntry(db, 'u', { title: 'Alpha', entryDate: '2026-03-01' });
+  assert.deepEqual(listEntries(db, 'u', { sort: 'title' }).items.map((e) => e.id), [b.id, a.id]);
+  assert.deepEqual(listEntries(db, 'u', { sort: 'entryDate' }).items.map((e) => e.id), [b.id, a.id]);
 });
 
 test('migration upgrades a pre-versioned database and preserves rows', () => {
@@ -268,7 +365,7 @@ test('migration upgrades a pre-versioned database and preserves rows', () => {
 
     const db = openDatabase(file);
     const version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
-    assert.equal(version, 2);
+    assert.equal(version, 3);
     const entry = getEntry(db, 'u', 1);
     assert.ok(entry);
     assert.equal(entry.title, 'Legacy');

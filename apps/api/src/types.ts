@@ -9,9 +9,20 @@ export interface Entry {
   tags: string[];
   pinned: boolean;
   entryDate: string;
+  folderId: number | null;
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
+}
+
+export interface Folder {
+  id: number;
+  name: string;
+  parentId: number | null;
+  count: number;
+  totalCount: number;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface EntryInput {
@@ -21,6 +32,7 @@ export interface EntryInput {
   tags?: string[];
   pinned?: boolean;
   entryDate?: string;
+  folderId?: number | null;
 }
 
 export interface EntryPatch {
@@ -30,6 +42,7 @@ export interface EntryPatch {
   tags?: string[];
   pinned?: boolean;
   entryDate?: string;
+  folderId?: number | null;
   /** Optimistic concurrency: the updatedAt the client last saw. */
   expectedUpdatedAt?: string;
 }

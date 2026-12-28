@@ -39,6 +39,25 @@ const migrations: Array<(db: DB) => void> = [
       CREATE INDEX IF NOT EXISTS idx_entries_user_deleted ON entries (user_id, deleted_at);
     `);
   },
+  // v3 — folders (nested) and entry.folder_id
+  (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS folders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        parent_id INTEGER,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_folders_user_parent ON folders (user_id, parent_id);
+    `);
+    const cols = db.prepare(`PRAGMA table_info(entries)`).all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === 'folder_id')) {
+      db.exec(`ALTER TABLE entries ADD COLUMN folder_id INTEGER`);
+    }
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_entries_user_folder ON entries (user_id, folder_id);`);
+  },
 ];
 
 const ftsEnabled = new WeakSet<DB>();

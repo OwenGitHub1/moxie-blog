@@ -27,6 +27,22 @@ export interface AppExtraLabels {
   editorBodyLabel: string;
   draftRestored: string;
   shortcuts: string;
+  folders: string;
+  newFolder: string;
+  folderNamePlaceholder: string;
+  renameFolder: string;
+  deleteFolder: string;
+  confirmDeleteFolder: string;
+  uncategorized: string;
+  moveToFolder: string;
+  sortBy: string;
+  sortUpdated: string;
+  sortCreated: string;
+  sortEntryDate: string;
+  sortTitle: string;
+  onThisDay: string;
+  onThisDayEmpty: string;
+  addSubfolder: string;
 }
 
 const en: AppExtraLabels = {
@@ -56,6 +72,22 @@ const en: AppExtraLabels = {
   editorBodyLabel: 'Entry content',
   draftRestored: 'Restored an unsaved draft',
   shortcuts: '⌘/Ctrl+S save · ⌘/Ctrl+N new · ⌘/Ctrl+K search',
+  folders: 'Folders',
+  newFolder: 'New folder',
+  folderNamePlaceholder: 'Folder name',
+  renameFolder: 'Rename folder',
+  deleteFolder: 'Delete folder',
+  confirmDeleteFolder: 'Delete this folder? Its entries will be moved to the parent folder — nothing is deleted.',
+  uncategorized: 'Uncategorized',
+  moveToFolder: 'Folder',
+  sortBy: 'Sort',
+  sortUpdated: 'Last edited',
+  sortCreated: 'Date created',
+  sortEntryDate: 'Entry date',
+  sortTitle: 'Title',
+  onThisDay: 'On this day',
+  onThisDayEmpty: 'No entries from this day in previous years',
+  addSubfolder: 'Add subfolder',
 };
 
 const zhCN: AppExtraLabels = {
@@ -85,6 +117,22 @@ const zhCN: AppExtraLabels = {
   editorBodyLabel: '日记正文',
   draftRestored: '已恢复未保存的草稿',
   shortcuts: '⌘/Ctrl+S 保存 · ⌘/Ctrl+N 新建 · ⌘/Ctrl+K 搜索',
+  folders: '文件夹',
+  newFolder: '新建文件夹',
+  folderNamePlaceholder: '文件夹名称',
+  renameFolder: '重命名',
+  deleteFolder: '删除文件夹',
+  confirmDeleteFolder: '确定删除这个文件夹吗？里面的日记和子文件夹会移到上一级，不会被删除。',
+  uncategorized: '未分类',
+  moveToFolder: '文件夹',
+  sortBy: '排序',
+  sortUpdated: '最近编辑',
+  sortCreated: '创建时间',
+  sortEntryDate: '条目日期',
+  sortTitle: '标题',
+  onThisDay: '那年今日',
+  onThisDayEmpty: '往年今天还没有日记',
+  addSubfolder: '新建子文件夹',
 };
 
 const zhTW: AppExtraLabels = {
@@ -114,6 +162,22 @@ const zhTW: AppExtraLabels = {
   editorBodyLabel: '日記內容',
   draftRestored: '已還原未儲存的草稿',
   shortcuts: '⌘/Ctrl+S 儲存 · ⌘/Ctrl+N 新增 · ⌘/Ctrl+K 搜尋',
+  folders: '資料夾',
+  newFolder: '新增資料夾',
+  folderNamePlaceholder: '資料夾名稱',
+  renameFolder: '重新命名',
+  deleteFolder: '刪除資料夾',
+  confirmDeleteFolder: '確定刪除這個資料夾嗎？裡面的日記和子資料夾會移到上一層，不會被刪除。',
+  uncategorized: '未分類',
+  moveToFolder: '資料夾',
+  sortBy: '排序',
+  sortUpdated: '最近編輯',
+  sortCreated: '建立時間',
+  sortEntryDate: '條目日期',
+  sortTitle: '標題',
+  onThisDay: '那年今日',
+  onThisDayEmpty: '往年今天還沒有日記',
+  addSubfolder: '新增子資料夾',
 };
 
 const overrides: Partial<Record<Locale, AppExtraLabels>> = {

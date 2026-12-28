@@ -4,7 +4,9 @@ A private, open-source personal journal — for notes, diary entries, and quiet 
 
 - **Landing**: a calm public introduction page
 - **Auth**: sign-in via the shared [`login-service`](../login-service) (OAuth 2.0 + PKCE, headless BFF)
-- **Journal**: private per-user entries with mood, tags, pinning, entry date, search, and autosave
+- **Journal**: private per-user entries with nested folders, mood, tags, pinning, entry date, sorting, search, and autosave
+- **Folders**: nested folders (up to 5 levels) with counts, rename/delete (entries move up, never deleted), drag-and-drop entries into folders
+- **On this day**: resurfaced entries from the same date in previous years
 - **Editor**: distraction-free writing with live save status, Markdown preview, keyboard shortcuts, and offline draft recovery
 - **Data ownership**: JSON / Markdown export, JSON import, soft-delete trash with restore
 - **Insights**: writing streak, monthly count, and a compact activity heatmap
@@ -123,7 +125,9 @@ All `/api/*` routes (except `/api/health`) require a Bearer access token from lo
 
 | Method & path | Purpose |
 | --- | --- |
-| `GET /api/entries?q=&tag=&pinned=1&limit=&offset=` | List/search active entries (paginated, max 100/page) |
+| `GET /api/entries?q=&tag=&pinned=1&folder=<id\|none>&sort=updated\|created\|entryDate\|title&limit=&offset=` | List/search active entries (paginated, max 100/page; folder view includes subfolders unless `subfolders=0`) |
+| `GET /api/folders` / `POST /api/folders` / `PATCH /api/folders/:id` / `DELETE /api/folders/:id` | Nested folders with entry counts; deleting moves children/entries to the parent |
+| `GET /api/memories` | "On this day": entries from the same month-day in previous years |
 | `POST /api/entries` | Create an entry |
 | `GET /api/entries/:id` | Fetch one entry |
 | `PATCH /api/entries/:id` | Update an entry (optional `expectedUpdatedAt` → `409` on conflict) |

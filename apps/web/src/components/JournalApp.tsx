@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { DragEvent, ReactNode } from 'react';
 import { renderMarkdown } from '../lib/markdown';
 import type { AppExtraLabels } from '../i18n/app-extra';
 
@@ -11,9 +12,19 @@ type Entry = {
   tags: string[];
   pinned: boolean;
   entryDate: string;
+  folderId: number | null;
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
+};
+type Folder = {
+  id: number;
+  name: string;
+  parentId: number | null;
+  count: number;
+  totalCount: number;
+  createdAt: string;
+  updatedAt: string;
 };
 type Stats = {
   total: number;
@@ -30,12 +41,25 @@ type Labels = {
   titlePlaceholder: string; bodyPlaceholder: string; mood: string; addTag: string; tagPlaceholder: string;
   confirmDelete: string; lastEdited: string; words: string; moods: Record<string, string>; profile: string; signOut: string;
 } & AppExtraLabels;
-type Draft = { title: string; content: string; mood: Mood; tags: string[]; pinned: boolean; entryDate: string };
-type Filter = { kind: 'all' | 'pinned' | 'tag' | 'trash'; tag?: string };
+type Draft = {
+  title: string;
+  content: string;
+  mood: Mood;
+  tags: string[];
+  pinned: boolean;
+  entryDate: string;
+  folderId: number | null;
+};
+type Filter =
+  | { kind: 'all' | 'pinned' | 'trash' | 'unfiled' | 'onthisday' }
+  | { kind: 'tag'; tag: string }
+  | { kind: 'folder'; folderId: number };
+type Sort = 'updated' | 'created' | 'entryDate' | 'title';
 
 const MOODS: Array<Exclude<Mood, null>> = ['calm', 'happy', 'grateful', 'tired', 'anxious', 'sad'];
 const PAGE_SIZE = 30;
 const DRAFT_KEY = 'moxie_unsaved_draft';
+const SORTS: Sort[] = ['updated', 'created', 'entryDate', 'title'];
 
 function todayLocal(): string {
   const d = new Date();
@@ -111,6 +135,21 @@ function MiniHeatmap({ activity }: { activity: Array<{ date: string; count: numb
   );
 }
 
+function flattenFolders(
+  folders: Folder[],
+  parentId: number | null,
+  depth: number,
+  out: Array<{ folder: Folder; depth: number }> = [],
+) {
+  for (const f of folders) {
+    if (f.parentId === parentId) {
+      out.push({ folder: f, depth });
+      flattenFolders(folders, f.id, depth + 1, out);
+    }
+  }
+  return out;
+}
+
 export default function JournalApp({
   locale,
   user,
@@ -124,7 +163,10 @@ export default function JournalApp({
   const [total, setTotal] = useState(0);
   const [stats, setStats] = useState<Stats | null>(null);
   const [tags, setTags] = useState<string[]>([]);
+  const [folders, setFolders] = useState<Folder[]>([]);
+  const [memoriesCount, setMemoriesCount] = useState(0);
   const [filter, setFilter] = useState<Filter>({ kind: 'all' });
+  const [sort, setSort] = useState<Sort>('updated');
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -139,6 +181,13 @@ export default function JournalApp({
   const [tagInput, setTagInput] = useState('');
   const [notice, setNotice] = useState('');
 
+  const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
+  const [newFolderParent, setNewFolderParent] = useState<number | null | undefined>(undefined);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [editingFolderId, setEditingFolderId] = useState<number | null>(null);
+  const [folderNameDraft, setFolderNameDraft] = useState('');
+  const [dragOver, setDragOver] = useState<string | null>(null);
+
   const draftRef = useRef<Draft | null>(null);
   const dirtyRef = useRef(false);
   const revisionRef = useRef(0);
@@ -151,11 +200,16 @@ export default function JournalApp({
   const savePromiseRef = useRef<Promise<void> | null>(null);
   const filterRef = useRef(filter);
   const queryRef = useRef(query);
+  const sortRef = useRef(sort);
+  const entriesRef = useRef<Entry[]>([]);
+  const dragRef = useRef<{ type: 'entry' | 'folder'; id: number } | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   filterRef.current = filter;
   queryRef.current = query;
+  sortRef.current = sort;
+  entriesRef.current = entries;
 
   const active = useMemo(() => (activeId != null ? entries.find((e) => e.id === activeId) || null : null), [entries, activeId]);
 
@@ -168,17 +222,23 @@ export default function JournalApp({
 
   const refreshMeta = useCallback(async () => {
     try {
-      const [s, t] = await Promise.all([
+      const [s, t, f] = await Promise.all([
         api<Stats>('/api/stats'),
         api<{ items: string[] }>('/api/tags'),
+        api<{ items: Folder[] }>('/api/folders'),
       ]);
       setStats(s);
       setTags(t.items);
+      setFolders(f.items);
     } catch { /* non-critical */ }
   }, []);
 
-  const entriesRef = useRef<Entry[]>([]);
-  entriesRef.current = entries;
+  const refreshMemoriesCount = useCallback(async () => {
+    try {
+      const data = await api<{ total: number }>('/api/memories');
+      setMemoriesCount(data.total);
+    } catch { /* non-critical */ }
+  }, []);
 
   const load = useCallback(async (opts: { append?: boolean } = {}) => {
     const f = filterRef.current;
@@ -189,10 +249,15 @@ export default function JournalApp({
     let path: string;
     if (f.kind === 'trash') {
       path = `/api/trash?${params.toString()}`;
+    } else if (f.kind === 'onthisday') {
+      path = '/api/memories';
     } else {
       if (q) params.set('q', q);
-      if (f.kind === 'tag' && f.tag) params.set('tag', f.tag);
+      if (f.kind === 'tag') params.set('tag', f.tag);
       if (f.kind === 'pinned') params.set('pinned', '1');
+      if (f.kind === 'folder') params.set('folder', String(f.folderId));
+      if (f.kind === 'unfiled') params.set('folder', 'none');
+      params.set('sort', sortRef.current);
       path = `/api/entries?${params.toString()}`;
     }
     if (opts.append) setLoadingMore(true); else setLoading(true);
@@ -212,15 +277,16 @@ export default function JournalApp({
   useEffect(() => {
     void load();
     void refreshMeta();
-  }, [load, refreshMeta]);
+    void refreshMemoriesCount();
+  }, [load, refreshMeta, refreshMemoriesCount]);
 
-  // Debounced reload whenever search/filter changes
+  // Debounced reload whenever search/filter/sort changes
   const firstLoad = useRef(true);
   useEffect(() => {
     if (firstLoad.current) { firstLoad.current = false; return; }
     const t = window.setTimeout(() => { void load(); }, 250);
     return () => window.clearTimeout(t);
-  }, [query, filter, load]);
+  }, [query, filter, sort, load]);
 
   // Restore an unsaved local draft (offline safety net)
   useEffect(() => {
@@ -232,14 +298,15 @@ export default function JournalApp({
         if (raw) saved = JSON.parse(raw);
       } catch { saved = null; }
       if (!saved || cancelled) return;
+      const restoredDraft: Draft = { ...saved.draft, folderId: saved.draft.folderId ?? null };
       if (saved.isNew || saved.entryId == null) {
-        draftRef.current = saved.draft;
+        draftRef.current = restoredDraft;
         isNewRef.current = true;
         activeIdRef.current = null;
         baseUpdatedAtRef.current = null;
         revisionRef.current++;
         dirtyRef.current = true;
-        setDraft(saved.draft);
+        setDraft(restoredDraft);
         setIsNew(true);
         setActiveId(null);
         setDirty(true);
@@ -250,13 +317,13 @@ export default function JournalApp({
         const entry = await api<Entry>(`/api/entries/${saved.entryId}`);
         if (cancelled) return;
         setEntries((prev) => (prev.some((e) => e.id === entry.id) ? prev : [entry, ...prev]));
-        draftRef.current = saved.draft;
+        draftRef.current = restoredDraft;
         isNewRef.current = false;
         activeIdRef.current = entry.id;
         baseUpdatedAtRef.current = saved.baseUpdatedAt ?? entry.updatedAt;
         revisionRef.current++;
         dirtyRef.current = true;
-        setDraft(saved.draft);
+        setDraft(restoredDraft);
         setIsNew(false);
         setActiveId(entry.id);
         setDirty(true);
@@ -286,6 +353,7 @@ export default function JournalApp({
             tags: payload.tags,
             pinned: payload.pinned,
             entryDate: payload.entryDate,
+            folderId: payload.folderId,
           }),
         });
         track('entry_create');
@@ -308,6 +376,7 @@ export default function JournalApp({
           tags: payload.tags,
           pinned: payload.pinned,
           entryDate: payload.entryDate,
+          folderId: payload.folderId,
           expectedUpdatedAt: baseUpdatedAtRef.current ?? undefined,
         };
         try {
@@ -390,6 +459,7 @@ export default function JournalApp({
       tags: [...entry.tags],
       pinned: entry.pinned,
       entryDate: entry.entryDate,
+      folderId: entry.folderId,
     };
     draftRef.current = next;
     setActiveId(entry.id);
@@ -403,13 +473,15 @@ export default function JournalApp({
 
   async function createNew() {
     if (dirtyRef.current) await flushSave();
-    if (filterRef.current.kind === 'trash') setFilter({ kind: 'all' });
+    if (filterRef.current.kind === 'trash' || filterRef.current.kind === 'onthisday') setFilter({ kind: 'all' });
+    const current = filterRef.current;
+    const folderId = current.kind === 'folder' ? current.folderId : null;
     activeIdRef.current = null;
     isNewRef.current = true;
     baseUpdatedAtRef.current = null;
     revisionRef.current++;
     dirtyRef.current = false;
-    const next: Draft = { title: '', content: '', mood: null, tags: [], pinned: false, entryDate: todayLocal() };
+    const next: Draft = { title: '', content: '', mood: null, tags: [], pinned: false, entryDate: todayLocal(), folderId };
     draftRef.current = next;
     setActiveId(null);
     setIsNew(true);
@@ -504,6 +576,134 @@ export default function JournalApp({
     }
   }
 
+  /* ----------------------------- folders ----------------------------- */
+
+  function startNewFolder(parentId: number | null) {
+    setEditingFolderId(null);
+    setNewFolderParent(parentId);
+    setNewFolderName('');
+    if (parentId != null) {
+      setCollapsed((prev) => {
+        if (!prev.has(parentId)) return prev;
+        const next = new Set(prev);
+        next.delete(parentId);
+        return next;
+      });
+    }
+  }
+
+  async function submitNewFolder() {
+    if (newFolderParent === undefined) return;
+    const name = newFolderName.trim();
+    if (!name) { setNewFolderParent(undefined); return; }
+    try {
+      await api<Folder>('/api/folders', {
+        method: 'POST',
+        body: JSON.stringify({ name, parentId: newFolderParent }),
+      });
+      setNewFolderParent(undefined);
+      setNewFolderName('');
+      await refreshMeta();
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : 'Error');
+    }
+  }
+
+  function startRenameFolder(folder: Folder) {
+    setNewFolderParent(undefined);
+    setEditingFolderId(folder.id);
+    setFolderNameDraft(folder.name);
+  }
+
+  async function submitRenameFolder(folder: Folder) {
+    const name = folderNameDraft.trim();
+    setEditingFolderId(null);
+    if (!name || name === folder.name) return;
+    try {
+      await api<Folder>(`/api/folders/${folder.id}`, { method: 'PATCH', body: JSON.stringify({ name }) });
+      await refreshMeta();
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : 'Error');
+    }
+  }
+
+  async function removeFolder(folder: Folder) {
+    if (!confirm(labels.confirmDeleteFolder)) return;
+    try {
+      await api(`/api/folders/${folder.id}`, { method: 'DELETE' });
+      if (filterRef.current.kind === 'folder') setFilter({ kind: 'all' });
+      await refreshMeta();
+      await load();
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : 'Error');
+    }
+  }
+
+  async function moveEntryToFolder(entryId: number, folderId: number | null) {
+    try {
+      const updated = await api<Entry>(`/api/entries/${entryId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ folderId }),
+      });
+      const f = filterRef.current;
+      if (f.kind === 'folder' || f.kind === 'unfiled') {
+        setEntries((prev) => prev.filter((e) => e.id !== updated.id));
+        setTotal((t) => Math.max(0, t - 1));
+        await load();
+      } else {
+        setEntries((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
+      }
+      if (activeIdRef.current === entryId && draftRef.current) {
+        const next = { ...draftRef.current, folderId };
+        draftRef.current = next;
+        setDraft(next);
+      }
+      track('entry_move');
+      await refreshMeta();
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : 'Error');
+    }
+  }
+
+  async function moveFolderTo(folderId: number, parentId: number | null) {
+    if (folderId === parentId) return;
+    try {
+      await api<Folder>(`/api/folders/${folderId}`, { method: 'PATCH', body: JSON.stringify({ parentId }) });
+      await refreshMeta();
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : 'Error');
+    }
+  }
+
+  function handleDropOn(folderId: number | null) {
+    const drag = dragRef.current;
+    dragRef.current = null;
+    setDragOver(null);
+    if (!drag) return;
+    if (drag.type === 'entry') void moveEntryToFolder(drag.id, folderId);
+    else void moveFolderTo(drag.id, folderId);
+  }
+
+  function dropTargetProps(target: string, folderId: number | null) {
+    return {
+      onDragOver: (e: DragEvent) => {
+        const drag = dragRef.current;
+        if (!drag) return;
+        if (drag.type === 'folder' && drag.id === folderId) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        if (dragOver !== target) setDragOver(target);
+      },
+      onDragLeave: (e: DragEvent) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dragOver === target) setDragOver(null);
+      },
+      onDrop: (e: DragEvent) => {
+        e.preventDefault();
+        handleDropOn(folderId);
+      },
+    };
+  }
+
   async function exportData(format: 'json' | 'md') {
     try {
       const res = await fetch(`/api/export?format=${format}`);
@@ -525,12 +725,13 @@ export default function JournalApp({
   async function importFile(file: File) {
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as { entries?: unknown };
+      const parsed = JSON.parse(text) as { entries?: unknown; folders?: unknown };
       const list = Array.isArray(parsed) ? parsed : parsed?.entries;
       if (!Array.isArray(list)) throw new Error('invalid');
+      const foldersPayload = !Array.isArray(parsed) && Array.isArray(parsed?.folders) ? parsed.folders : undefined;
       const result = await api<{ imported: number }>('/api/import', {
         method: 'POST',
-        body: JSON.stringify({ entries: list }),
+        body: JSON.stringify({ entries: list, ...(foldersPayload ? { folders: foldersPayload } : {}) }),
       });
       setNotice(labels.importDone.replace('{count}', String(result.imported)));
       await load();
@@ -583,10 +784,130 @@ export default function JournalApp({
     setTagInput('');
   }
 
+  function toggleCollapsed(id: number) {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function folderPath(folderId: number): string {
+    const parts: string[] = [];
+    let cursor: Folder | undefined = folders.find((f) => f.id === folderId);
+    let guard = 20;
+    while (cursor && guard-- > 0) {
+      parts.unshift(cursor.name);
+      const parentId: number | null = cursor.parentId;
+      cursor = parentId != null ? folders.find((f) => f.id === parentId) : undefined;
+    }
+    return parts.join(' / ');
+  }
+
   const previewHtml = useMemo(() => (preview && draft ? renderMarkdown(draft.content) : ''), [preview, draft]);
   const saveLabel = saving ? labels.saving : dirty ? labels.unsaved : savedAt ? labels.saved : '';
   const hasMore = entries.length < total;
   const isTrash = filter.kind === 'trash';
+  const isMemories = filter.kind === 'onthisday';
+  const flatFolders = useMemo(() => flattenFolders(folders, null, 0), [folders]);
+
+  function renderFolderTree(parentId: number | null, depth: number): ReactNode {
+    const children = folders.filter((f) => f.parentId === parentId);
+    const showNewInput = newFolderParent === parentId;
+    if (children.length === 0 && !showNewInput) return null;
+    return (
+      <>
+        {children.map((folder) => {
+          const kids = folders.filter((f) => f.parentId === folder.id);
+          const isCollapsed = collapsed.has(folder.id);
+          const isActive = filter.kind === 'folder' && filter.folderId === folder.id;
+          const target = `folder-${folder.id}`;
+          return (
+            <div key={folder.id}>
+              <div
+                className={`folder-row ${isActive ? 'active' : ''} ${dragOver === target ? 'drop-target' : ''}`}
+                style={{ paddingLeft: 8 + depth * 14 }}
+                {...dropTargetProps(target, folder.id)}
+              >
+                {kids.length > 0 ? (
+                  <button
+                    type="button"
+                    className="folder-toggle"
+                    onClick={() => toggleCollapsed(folder.id)}
+                    aria-label={isCollapsed ? 'expand' : 'collapse'}
+                    aria-expanded={!isCollapsed}
+                  >
+                    {isCollapsed ? '▸' : '▾'}
+                  </button>
+                ) : (
+                  <span className="folder-toggle" aria-hidden="true" />
+                )}
+                {editingFolderId === folder.id ? (
+                  <input
+                    className="folder-inline-input"
+                    autoFocus
+                    value={folderNameDraft}
+                    onChange={(e) => setFolderNameDraft(e.target.value)}
+                    onBlur={() => void submitRenameFolder(folder)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') { e.preventDefault(); void submitRenameFolder(folder); }
+                      if (e.key === 'Escape') { setEditingFolderId(null); }
+                    }}
+                    aria-label={labels.renameFolder}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className="folder-name-btn"
+                    draggable
+                    onDragStart={(e) => {
+                      dragRef.current = { type: 'folder', id: folder.id };
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', `folder:${folder.id}`);
+                    }}
+                    onDragEnd={() => { dragRef.current = null; setDragOver(null); }}
+                    onClick={() => setFilter({ kind: 'folder', folderId: folder.id })}
+                    title={folder.name}
+                  >
+                    <svg className="folder-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+                    </svg>
+                    <span className="folder-label">{folder.name}</span>
+                    {folder.totalCount > 0 && <span className="count">{folder.totalCount}</span>}
+                  </button>
+                )}
+                <span className="folder-actions">
+                  <button type="button" title={labels.addSubfolder} aria-label={labels.addSubfolder} onClick={() => startNewFolder(folder.id)}>+</button>
+                  <button type="button" title={labels.renameFolder} aria-label={labels.renameFolder} onClick={() => startRenameFolder(folder)}>✎</button>
+                  <button type="button" title={labels.deleteFolder} aria-label={labels.deleteFolder} onClick={() => void removeFolder(folder)}>×</button>
+                </span>
+              </div>
+              {!isCollapsed && renderFolderTree(folder.id, depth + 1)}
+            </div>
+          );
+        })}
+        {showNewInput && (
+          <div className="folder-row folder-new-row" style={{ paddingLeft: 8 + depth * 14 }}>
+            <span className="folder-toggle" aria-hidden="true" />
+            <input
+              className="folder-inline-input"
+              autoFocus
+              placeholder={labels.folderNamePlaceholder}
+              value={newFolderName}
+              onChange={(e) => setNewFolderName(e.target.value)}
+              onBlur={() => void submitNewFolder()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') { e.preventDefault(); void submitNewFolder(); }
+                if (e.key === 'Escape') { setNewFolderParent(undefined); }
+              }}
+              aria-label={labels.folderNamePlaceholder}
+            />
+          </div>
+        )}
+      </>
+    );
+  }
 
   return (
     <div className="app-shell">
@@ -619,8 +940,9 @@ export default function JournalApp({
 
         <div className="app-nav">
           <button
-            className={`app-nav-item ${filter.kind === 'all' ? 'active' : ''}`}
+            className={`app-nav-item ${filter.kind === 'all' ? 'active' : ''} ${dragOver === 'nav-all' ? 'drop-target' : ''}`}
             onClick={() => setFilter({ kind: 'all' })}
+            {...dropTargetProps('nav-all', null)}
           >
             <span>{labels.all}</span>
             <span className="count">{stats?.total ?? total}</span>
@@ -633,6 +955,13 @@ export default function JournalApp({
             {stats && <span className="count">{stats.pinned}</span>}
           </button>
           <button
+            className={`app-nav-item ${isMemories ? 'active' : ''}`}
+            onClick={() => setFilter({ kind: 'onthisday' })}
+          >
+            <span>{labels.onThisDay}</span>
+            {memoriesCount > 0 && <span className="count">{memoriesCount}</span>}
+          </button>
+          <button
             className={`app-nav-item ${isTrash ? 'active' : ''}`}
             onClick={() => setFilter({ kind: 'trash' })}
           >
@@ -641,7 +970,40 @@ export default function JournalApp({
           </button>
         </div>
 
-        {tags.length > 0 && !isTrash && (
+        <div className="app-folders">
+          <div className="app-folders-head">
+            <p className="app-tags-label">{labels.folders}</p>
+            <button
+              type="button"
+              className="folder-add-btn"
+              title={labels.newFolder}
+              aria-label={labels.newFolder}
+              onClick={() => startNewFolder(null)}
+            >
+              +
+            </button>
+          </div>
+          <div className="folder-tree">
+            {renderFolderTree(null, 0)}
+            {folders.length === 0 && newFolderParent === undefined && (
+              <button type="button" className="folder-empty-btn" onClick={() => startNewFolder(null)}>
+                {labels.newFolder}
+              </button>
+            )}
+          </div>
+          {folders.length > 0 && (
+            <button
+              type="button"
+              className={`app-nav-item folder-unfiled ${filter.kind === 'unfiled' ? 'active' : ''} ${dragOver === 'nav-unfiled' ? 'drop-target' : ''}`}
+              onClick={() => setFilter({ kind: 'unfiled' })}
+              {...dropTargetProps('nav-unfiled', null)}
+            >
+              <span>{labels.uncategorized}</span>
+            </button>
+          )}
+        </div>
+
+        {tags.length > 0 && !isTrash && !isMemories && (
           <div className="app-tags">
             <p className="app-tags-label">{labels.tags}</p>
             <div className="app-tag-list">
@@ -704,13 +1066,41 @@ export default function JournalApp({
           <h2>
             {isTrash
               ? labels.trash
-              : filter.kind === 'pinned'
-                ? labels.pinned
-                : filter.kind === 'tag'
-                  ? `#${filter.tag}`
-                  : labels.all}
+              : isMemories
+                ? labels.onThisDay
+                : filter.kind === 'pinned'
+                  ? labels.pinned
+                  : filter.kind === 'unfiled'
+                    ? labels.uncategorized
+                    : filter.kind === 'folder'
+                      ? folderPath(filter.folderId)
+                      : filter.kind === 'tag'
+                        ? `#${filter.tag}`
+                        : labels.all}
           </h2>
-          <span className="muted">{labels.stats.replace('{count}', String(total))}</span>
+          <div className="app-list-head-right">
+            <span className="muted">{labels.stats.replace('{count}', String(total))}</span>
+            {!isTrash && !isMemories && (
+              <select
+                className="app-sort-select"
+                aria-label={labels.sortBy}
+                value={sort}
+                onChange={(e) => setSort(e.target.value as Sort)}
+              >
+                {SORTS.map((s) => (
+                  <option key={s} value={s}>
+                    {s === 'updated'
+                      ? labels.sortUpdated
+                      : s === 'created'
+                        ? labels.sortCreated
+                        : s === 'entryDate'
+                          ? labels.sortEntryDate
+                          : labels.sortTitle}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
         </div>
         {isTrash && total > 0 && (
           <div className="trash-actions">
@@ -725,9 +1115,11 @@ export default function JournalApp({
               <p className="muted">
                 {isTrash
                   ? labels.trashEmpty
-                  : query || filter.kind === 'tag'
-                    ? labels.noResults.replace('{q}', query || filter.tag || '')
-                    : labels.emptyTitle}
+                  : isMemories
+                    ? labels.onThisDayEmpty
+                    : query || filter.kind === 'tag'
+                      ? labels.noResults.replace('{q}', query || (filter.kind === 'tag' ? filter.tag : ''))
+                      : labels.emptyTitle}
               </p>
             </div>
           ) : (
@@ -737,6 +1129,13 @@ export default function JournalApp({
                   className={`entry-item ${activeId === entry.id ? 'active' : ''}`}
                   onClick={() => (isTrash ? undefined : void openEntry(entry))}
                   disabled={isTrash}
+                  draggable={!isTrash}
+                  onDragStart={(e) => {
+                    dragRef.current = { type: 'entry', id: entry.id };
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', `entry:${entry.id}`);
+                  }}
+                  onDragEnd={() => { dragRef.current = null; setDragOver(null); }}
                 >
                   <div className="entry-item-top">
                     <span className="entry-item-title">{entry.title || labels.titlePlaceholder}</span>
@@ -750,7 +1149,7 @@ export default function JournalApp({
                   <div className="entry-item-meta">
                     <span>{entry.entryDate}</span>
                     {entry.mood && <span className="mood-dot" data-mood={entry.mood}>{labels.moods[entry.mood]}</span>}
-                    {!isTrash && <span>{relTime(entry.updatedAt, locale)}</span>}
+                    {!isTrash && !isMemories && <span>{relTime(entry.updatedAt, locale)}</span>}
                   </div>
                 </button>
                 {isTrash && (
@@ -762,7 +1161,7 @@ export default function JournalApp({
               </div>
             ))
           )}
-          {hasMore && !loading && (
+          {hasMore && !loading && !isMemories && (
             <button className="load-more" onClick={() => void load({ append: true })} disabled={loadingMore}>
               {loadingMore ? '…' : labels.loadMore}
             </button>
@@ -834,6 +1233,22 @@ export default function JournalApp({
                     if (e.target.value) scheduleSave({ ...draft, entryDate: e.target.value });
                   }}
                 />
+              </div>
+              <div className="mood-row">
+                <span className="meta-label">{labels.moveToFolder}</span>
+                <select
+                  className="folder-select"
+                  aria-label={labels.moveToFolder}
+                  value={draft.folderId ?? ''}
+                  onChange={(e) => scheduleSave({ ...draft, folderId: e.target.value ? Number(e.target.value) : null })}
+                >
+                  <option value="">{labels.uncategorized}</option>
+                  {flatFolders.map(({ folder, depth }) => (
+                    <option key={folder.id} value={folder.id}>
+                      {`${'— '.repeat(depth)}${folder.name}`}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div className="mood-row">
                 <span className="meta-label">{labels.mood}</span>
@@ -910,4 +1325,3 @@ export default function JournalApp({
     </div>
   );
 }
-

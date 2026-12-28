@@ -8,20 +8,27 @@ import type { DB } from './db.js';
 import { createAuth, type AuthEnv } from './auth.js';
 import {
   createEntry,
+  createFolder,
   deleteEntry,
+  deleteFolder,
   emptyTrash,
   exportEntries,
+  exportFolders,
   getEntry,
   importEntries,
   listEntries,
+  listFolders,
   listTags,
   listTrash,
+  onThisDay,
+  parseSort,
   purgeEntry,
   restoreEntry,
   stats,
   updateEntry,
+  updateFolder,
 } from './content.js';
-import { entryInputSchema, entryPatchSchema, importPayloadSchema } from './validate.js';
+import { entryInputSchema, entryPatchSchema, folderInputSchema, folderPatchSchema, importPayloadSchema } from './validate.js';
 
 export interface AppDeps {
   db: DB;
@@ -138,8 +145,55 @@ export function createApp({ db, config }: AppDeps): Hono<AuthEnv> {
     const q = c.req.query('q') ?? '';
     const tag = c.req.query('tag') ?? '';
     const pinned = c.req.query('pinned') === '1' || c.req.query('pinned') === 'true';
-    const result = listEntries(db, c.get('user').userID, { q, tag, pinned, limit, offset });
+    const sort = parseSort(c.req.query('sort'));
+    const folderParam = c.req.query('folder');
+    let folderId: number | null | undefined;
+    if (folderParam === 'none') folderId = null;
+    else if (folderParam !== undefined && folderParam !== '') {
+      const parsed = Number(folderParam);
+      if (!Number.isInteger(parsed) || parsed <= 0) throw new HTTPException(400, { message: 'Invalid folder' });
+      folderId = parsed;
+    }
+    const includeSubfolders = c.req.query('subfolders') !== '0';
+    const result = listEntries(db, c.get('user').userID, {
+      q,
+      tag,
+      pinned,
+      sort,
+      folderId,
+      includeSubfolders,
+      limit,
+      offset,
+    });
     return c.json(result);
+  });
+
+  api.get('/folders', (c) => c.json({ items: listFolders(db, c.get('user').userID) }));
+
+  api.post('/folders', async (c) => {
+    const input = await readJson(c, folderInputSchema);
+    const folder = createFolder(db, c.get('user').userID, input);
+    if ('error' in folder) throw new HTTPException(400, { message: folder.error });
+    return c.json(folder, 201);
+  });
+
+  api.patch('/folders/:id', async (c) => {
+    const id = parseId(c.req.param('id'));
+    const patch = await readJson(c, folderPatchSchema);
+    const folder = updateFolder(db, c.get('user').userID, id, patch);
+    if ('error' in folder) throw new HTTPException(folder.status as 400 | 404, { message: folder.error });
+    return c.json(folder);
+  });
+
+  api.delete('/folders/:id', (c) => {
+    const id = parseId(c.req.param('id'));
+    if (!deleteFolder(db, c.get('user').userID, id)) throw new HTTPException(404, { message: 'Folder not found' });
+    return c.json({ ok: true });
+  });
+
+  api.get('/memories', (c) => {
+    const items = onThisDay(db, c.get('user').userID);
+    return c.json({ items, total: items.length, date: new Date().toISOString().slice(5, 10) });
   });
 
   api.get('/trash', (c) => {
@@ -211,8 +265,9 @@ export function createApp({ db, config }: AppDeps): Hono<AuthEnv> {
       JSON.stringify(
         {
           app: 'moxie',
-          version: 1,
+          version: 2,
           exportedAt: new Date().toISOString(),
+          folders: exportFolders(db, c.get('user').userID),
           entries: entries.map((e) => ({
             title: e.title,
             content: e.content,
@@ -220,6 +275,7 @@ export function createApp({ db, config }: AppDeps): Hono<AuthEnv> {
             tags: e.tags,
             pinned: e.pinned,
             entryDate: e.entryDate,
+            folderId: e.folderId,
             createdAt: e.createdAt,
             updatedAt: e.updatedAt,
           })),
@@ -232,7 +288,7 @@ export function createApp({ db, config }: AppDeps): Hono<AuthEnv> {
 
   api.post('/import', async (c) => {
     const payload = await readJson(c, importPayloadSchema);
-    const imported = importEntries(db, c.get('user').userID, payload.entries);
+    const imported = importEntries(db, c.get('user').userID, payload.entries, payload.folders ?? []);
     return c.json({ ok: true, imported });
   });
 
