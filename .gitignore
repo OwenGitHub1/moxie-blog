@@ -12,3 +12,4 @@ data/
 *.db-wal
 .DS_Store
 *.log
+backups/

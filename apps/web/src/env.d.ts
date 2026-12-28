@@ -3,7 +3,5 @@
 
 declare const __PUBLIC_API_URL__: string;
 
-type RuntimeEnv = Record<string, string | undefined>;
-declare module 'cloudflare:workers' {
-  export const env: RuntimeEnv;
-}
+// Runtime bindings (vars/secrets) are read via `Astro.locals.runtime.env`
+// in src/server/auth.ts; no direct `cloudflare:workers` import is needed.

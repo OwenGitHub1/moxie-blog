@@ -8,6 +8,7 @@
     "dev:web": "pnpm --filter @moxie-blog/web dev",
     "build": "pnpm --filter @moxie-blog/api build && pnpm --filter @moxie-blog/web build",
     "check": "pnpm --filter @moxie-blog/api check && pnpm --filter @moxie-blog/web check",
-    "test": "pnpm --filter @moxie-blog/api test"
+    "test": "pnpm --filter @moxie-blog/api test && pnpm --filter @moxie-blog/web test",
+    "backup": "node scripts/backup-db.mjs"
   }
 }

@@ -1,21 +1,101 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { HTTPException } from 'hono/http-exception';
-import type { Context } from 'hono';
+import type { Context, MiddlewareHandler } from 'hono';
 import type { z } from 'zod';
 import type { Config } from './config.js';
 import type { DB } from './db.js';
 import { createAuth, type AuthEnv } from './auth.js';
-import { createEntry, deleteEntry, getEntry, listEntries, listTags, stats, updateEntry } from './content.js';
-import { entryInputSchema, entryPatchSchema } from './validate.js';
+import {
+  createEntry,
+  deleteEntry,
+  emptyTrash,
+  exportEntries,
+  getEntry,
+  importEntries,
+  listEntries,
+  listTags,
+  listTrash,
+  purgeEntry,
+  restoreEntry,
+  stats,
+  updateEntry,
+} from './content.js';
+import { entryInputSchema, entryPatchSchema, importPayloadSchema } from './validate.js';
 
 export interface AppDeps {
   db: DB;
   config: Config;
 }
 
+export function parseListInt(value: string | undefined, fallback: number, min: number, max: number): number {
+  if (value === undefined || value === '') return fallback;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(Math.max(Math.trunc(n), min), max);
+}
+
+export function parseId(value: string): number {
+  const id = Number(value);
+  if (!Number.isInteger(id) || id <= 0) throw new HTTPException(400, { message: 'Invalid id' });
+  return id;
+}
+
+/** Simple fixed-window in-memory rate limiter, keyed per authenticated user. */
+function createRateLimiter(limitPerMinute: number): MiddlewareHandler<AuthEnv> {
+  const hits = new Map<string, { count: number; resetAt: number }>();
+  return async (c, next) => {
+    if (limitPerMinute <= 0) return next();
+    const key = c.get('user').userID;
+    const now = Date.now();
+    let bucket = hits.get(key);
+    if (!bucket || bucket.resetAt <= now) {
+      bucket = { count: 0, resetAt: now + 60_000 };
+      hits.set(key, bucket);
+      if (hits.size > 10_000) {
+        for (const [k, v] of hits) if (v.resetAt <= now) hits.delete(k);
+      }
+    }
+    bucket.count++;
+    if (bucket.count > limitPerMinute) {
+      c.header('Retry-After', String(Math.ceil((bucket.resetAt - now) / 1000)));
+      return c.json({ error: 'Too many requests, please slow down' }, 429);
+    }
+    await next();
+  };
+}
+
+function exportMarkdown(entries: ReturnType<typeof exportEntries>): string {
+  return entries
+    .map((e) => {
+      const fm = [
+        '---',
+        `title: ${JSON.stringify(e.title)}`,
+        `date: ${e.entryDate}`,
+        `mood: ${e.mood ?? ''}`,
+        `tags: [${e.tags.map((t) => JSON.stringify(t)).join(', ')}]`,
+        `pinned: ${e.pinned}`,
+        `created: ${e.createdAt}`,
+        `updated: ${e.updatedAt}`,
+        '---',
+        '',
+        e.content,
+      ].join('\n');
+      return fm;
+    })
+    .join('\n\n');
+}
+
 export function createApp({ db, config }: AppDeps): Hono<AuthEnv> {
   const app = new Hono<AuthEnv>();
+
+  app.use('*', async (c, next) => {
+    await next();
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('Referrer-Policy', 'no-referrer');
+    c.header('X-Frame-Options', 'DENY');
+    c.header('Cache-Control', 'no-store');
+  });
 
   app.use(
     '*',
@@ -41,6 +121,7 @@ export function createApp({ db, config }: AppDeps): Hono<AuthEnv> {
   const auth = createAuth(config);
   const api = new Hono<AuthEnv>();
   api.use('*', auth.middleware);
+  api.use('*', createRateLimiter(config.rateLimitPerMinute));
 
   api.get('/me', (c) => {
     const u = c.get('user');
@@ -52,17 +133,34 @@ export function createApp({ db, config }: AppDeps): Hono<AuthEnv> {
   api.get('/tags', (c) => c.json({ items: listTags(db, c.get('user').userID) }));
 
   api.get('/entries', (c) => {
-    const limit = Number(c.req.query('limit') ?? 50);
-    const offset = Number(c.req.query('offset') ?? 0);
+    const limit = parseListInt(c.req.query('limit'), 50, 1, 100);
+    const offset = parseListInt(c.req.query('offset'), 0, 0, 1_000_000);
     const q = c.req.query('q') ?? '';
     const tag = c.req.query('tag') ?? '';
-    const result = listEntries(db, c.get('user').userID, { q, tag, limit, offset });
+    const pinned = c.req.query('pinned') === '1' || c.req.query('pinned') === 'true';
+    const result = listEntries(db, c.get('user').userID, { q, tag, pinned, limit, offset });
     return c.json(result);
   });
 
+  api.get('/trash', (c) => {
+    const limit = parseListInt(c.req.query('limit'), 50, 1, 100);
+    const offset = parseListInt(c.req.query('offset'), 0, 0, 1_000_000);
+    return c.json(listTrash(db, c.get('user').userID, { limit, offset }));
+  });
+
+  api.delete('/trash', (c) => {
+    const deleted = emptyTrash(db, c.get('user').userID);
+    return c.json({ ok: true, deleted });
+  });
+
+  api.delete('/trash/:id', (c) => {
+    const id = parseId(c.req.param('id'));
+    if (!purgeEntry(db, c.get('user').userID, id)) throw new HTTPException(404, { message: 'Entry not found' });
+    return c.json({ ok: true });
+  });
+
   api.get('/entries/:id', (c) => {
-    const id = Number(c.req.param('id'));
-    if (!Number.isInteger(id) || id <= 0) throw new HTTPException(400, { message: 'Invalid id' });
+    const id = parseId(c.req.param('id'));
     const entry = getEntry(db, c.get('user').userID, id);
     if (!entry) throw new HTTPException(404, { message: 'Entry not found' });
     return c.json(entry);
@@ -75,19 +173,67 @@ export function createApp({ db, config }: AppDeps): Hono<AuthEnv> {
   });
 
   api.patch('/entries/:id', async (c) => {
-    const id = Number(c.req.param('id'));
-    if (!Number.isInteger(id) || id <= 0) throw new HTTPException(400, { message: 'Invalid id' });
+    const id = parseId(c.req.param('id'));
     const patch = await readJson(c, entryPatchSchema);
-    const entry = updateEntry(db, c.get('user').userID, id, patch);
+    const result = updateEntry(db, c.get('user').userID, id, patch);
+    if (result.status === 'not_found') throw new HTTPException(404, { message: 'Entry not found' });
+    if (result.status === 'conflict') {
+      return c.json({ error: 'conflict', message: 'Entry was modified elsewhere', entry: result.entry }, 409);
+    }
+    return c.json(result.entry);
+  });
+
+  api.delete('/entries/:id', (c) => {
+    const id = parseId(c.req.param('id'));
+    if (!deleteEntry(db, c.get('user').userID, id)) throw new HTTPException(404, { message: 'Entry not found' });
+    return c.json({ ok: true });
+  });
+
+  api.post('/entries/:id/restore', (c) => {
+    const id = parseId(c.req.param('id'));
+    const entry = restoreEntry(db, c.get('user').userID, id);
     if (!entry) throw new HTTPException(404, { message: 'Entry not found' });
     return c.json(entry);
   });
 
-  api.delete('/entries/:id', (c) => {
-    const id = Number(c.req.param('id'));
-    if (!Number.isInteger(id) || id <= 0) throw new HTTPException(400, { message: 'Invalid id' });
-    if (!deleteEntry(db, c.get('user').userID, id)) throw new HTTPException(404, { message: 'Entry not found' });
-    return c.json({ ok: true });
+  api.get('/export', (c) => {
+    const format = c.req.query('format') === 'md' || c.req.query('format') === 'markdown' ? 'md' : 'json';
+    const entries = exportEntries(db, c.get('user').userID);
+    const date = new Date().toISOString().slice(0, 10);
+    if (format === 'md') {
+      c.header('Content-Type', 'text/markdown; charset=utf-8');
+      c.header('Content-Disposition', `attachment; filename="moxie-export-${date}.md"`);
+      return c.body(exportMarkdown(entries));
+    }
+    c.header('Content-Type', 'application/json; charset=utf-8');
+    c.header('Content-Disposition', `attachment; filename="moxie-export-${date}.json"`);
+    return c.body(
+      JSON.stringify(
+        {
+          app: 'moxie',
+          version: 1,
+          exportedAt: new Date().toISOString(),
+          entries: entries.map((e) => ({
+            title: e.title,
+            content: e.content,
+            mood: e.mood,
+            tags: e.tags,
+            pinned: e.pinned,
+            entryDate: e.entryDate,
+            createdAt: e.createdAt,
+            updatedAt: e.updatedAt,
+          })),
+        },
+        null,
+        2,
+      ),
+    );
+  });
+
+  api.post('/import', async (c) => {
+    const payload = await readJson(c, importPayloadSchema);
+    const imported = importEntries(db, c.get('user').userID, payload.entries);
+    return c.json({ ok: true, imported });
   });
 
   app.route('/api', api);

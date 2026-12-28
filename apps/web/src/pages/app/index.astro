@@ -2,6 +2,7 @@
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import JournalApp from '../../components/JournalApp';
 import { getMessages } from '../../i18n/locales';
+import { getAppExtra } from '../../i18n/app-extra';
 import { detectLocale } from '../../lib/locale';
 import { getSession } from '../../server/auth';
 
@@ -12,6 +13,7 @@ if (!session) {
 const locale = detectLocale(Astro.request);
 Astro.cookies.set('moxie_locale', locale, { path: '/', maxAge: 60 * 60 * 24 * 365, sameSite: 'lax' });
 const m = getMessages(locale);
+const extra = getAppExtra(locale);
 const user = { name: session.user.name || session.user.username || session.user.email, picture: session.user.picture, email: session.user.email };
 ---
 <BaseLayout locale={locale} title={m.app.journal} noindex={true}>
@@ -45,5 +47,6 @@ const user = { name: session.user.name || session.user.username || session.user.
     moods: m.app.moods as unknown as Record<string, string>,
     profile: m.app.profile,
     signOut: m.nav.signOut,
+    ...extra,
   }} />
 </BaseLayout>

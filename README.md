@@ -4,8 +4,10 @@ A private, open-source personal journal — for notes, diary entries, and quiet 
 
 - **Landing**: a calm public introduction page
 - **Auth**: sign-in via the shared [`login-service`](../login-service) (OAuth 2.0 + PKCE, headless BFF)
-- **Journal**: private per-user entries with mood, tags, pinning, search, and autosave
-- **Editor**: distraction-free writing with live save status
+- **Journal**: private per-user entries with mood, tags, pinning, entry date, search, and autosave
+- **Editor**: distraction-free writing with live save status, Markdown preview, keyboard shortcuts, and offline draft recovery
+- **Data ownership**: JSON / Markdown export, JSON import, soft-delete trash with restore
+- **Insights**: writing streak, monthly count, and a compact activity heatmap
 - **i18n**: 13 languages (en, zh-CN, zh-TW, es, fr, de, pt, ru, ar, vi, id, ja, ko)
 - **Themes**: light / dark / system
 
@@ -76,6 +78,8 @@ pnpm install
 pnpm dev
 ```
 
+Tests: `pnpm test` (API content/API tests + web markdown/auth helper tests), type checks: `pnpm check`.
+
 - Web: http://localhost:4321
 - API: http://127.0.0.1:8788
 
@@ -111,12 +115,47 @@ Build-time:
 | `AUTH_CLIENT_ID` | `moxie-blog` |
 | `AUTH_JWKS_URL` | Optional JWKS override |
 | `CORS_ORIGINS` | Optional comma-separated origins (empty when proxied same-origin) |
+| `RATE_LIMIT_PER_MIN` | Optional per-user request limit per minute (default `600`, `0` disables) |
+
+## API overview
+
+All `/api/*` routes (except `/api/health`) require a Bearer access token from login-service.
+
+| Method & path | Purpose |
+| --- | --- |
+| `GET /api/entries?q=&tag=&pinned=1&limit=&offset=` | List/search active entries (paginated, max 100/page) |
+| `POST /api/entries` | Create an entry |
+| `GET /api/entries/:id` | Fetch one entry |
+| `PATCH /api/entries/:id` | Update an entry (optional `expectedUpdatedAt` → `409` on conflict) |
+| `DELETE /api/entries/:id` | Move entry to trash (soft delete) |
+| `GET /api/trash` | List trashed entries |
+| `POST /api/entries/:id/restore` | Restore from trash |
+| `DELETE /api/trash/:id` / `DELETE /api/trash` | Permanently delete one / empty trash |
+| `GET /api/export?format=json\|md` | Download all active entries |
+| `POST /api/import` | Import entries from a JSON export |
+| `GET /api/tags`, `GET /api/stats` | Tags and stats (total, pinned, thisMonth, trashed, streak, 365-day activity) |
+
+Search uses SQLite FTS5 (trigram tokenizer) for queries ≥ 3 characters and falls back to `LIKE` for shorter/CJK queries. Schema changes are applied automatically via `PRAGMA user_version` migrations on startup.
+
+## Backup
+
+The SQLite database lives on the VPS under `./data/moxie.db` (WAL mode). Take an online-safe backup with:
+
+```bash
+node scripts/backup-db.mjs ./data/moxie.db ./backups 14   # keeps the newest 14
+# or: pnpm backup
+```
+
+Schedule it with cron, e.g. `0 3 * * * cd /path/to/moxie-blog && node scripts/backup-db.mjs`. Restoring is just stopping the API and copying the backup file over `./data/moxie.db` (remove stale `-wal`/`-shm` files first). Users can also export their own data from the journal sidebar (JSON / Markdown) and re-import the JSON export.
 
 ## Security notes
 
 - No passwords, tokens, or client secrets are stored in this repo. `.env` / `.dev.vars` are gitignored.
 - `AUTH_CLIENT_SECRET` is a Worker secret (server-side). Never expose it as `PUBLIC_*` / `VITE_*`.
 - Journal data is private: every API query is scoped to the authenticated `userID`.
+- The Worker adds a Content-Security-Policy and standard security headers to every response; the `/api` proxy rejects cross-origin write requests.
+- The API applies a per-user rate limit (`RATE_LIMIT_PER_MIN`) and returns `429` with `Retry-After` when exceeded.
+- Entries are stored in plaintext SQLite on the VPS. Privacy here means per-account isolation and no third-party access — not end-to-end encryption at rest.
 - Admin/ops surfaces are not exposed publicly; the API only serves the owning user.
 
 ## Deploy

@@ -8,8 +8,10 @@ export interface Entry {
   mood: Mood;
   tags: string[];
   pinned: boolean;
+  entryDate: string;
   createdAt: string;
   updatedAt: string;
+  deletedAt: string | null;
 }
 
 export interface EntryInput {
@@ -18,6 +20,7 @@ export interface EntryInput {
   mood?: Mood;
   tags?: string[];
   pinned?: boolean;
+  entryDate?: string;
 }
 
 export interface EntryPatch {
@@ -26,4 +29,12 @@ export interface EntryPatch {
   mood?: Mood;
   tags?: string[];
   pinned?: boolean;
+  entryDate?: string;
+  /** Optimistic concurrency: the updatedAt the client last saw. */
+  expectedUpdatedAt?: string;
 }
+
+export type UpdateResult =
+  | { status: 'ok'; entry: Entry }
+  | { status: 'not_found' }
+  | { status: 'conflict'; entry: Entry };

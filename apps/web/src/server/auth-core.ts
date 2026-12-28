@@ -241,14 +241,33 @@ export function createAuthCore(env: AuthEnvConfig) {
     };
   }
 
+  // Dedupe concurrent refreshes for the same token: refresh tokens rotate, so two
+  // parallel requests using the same token would make the second one fail and
+  // clear the session.
+  const inFlightRefresh = new Map<string, Promise<TokenResponse>>();
+
   async function refreshTokens(refreshToken: string): Promise<TokenResponse> {
-    const response = await fetch(`${env.issuer}/token`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken }),
-    });
-    if (!response.ok) throw new Error(`refresh failed: ${response.status}`);
-    return (await response.json()) as TokenResponse;
+    const pending = inFlightRefresh.get(refreshToken);
+    if (pending) return pending;
+    const request = (async () => {
+      const response = await fetch(`${env.issuer}/token`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'refresh_token',
+          refresh_token: refreshToken,
+          client_id: env.clientId,
+        }),
+      });
+      if (!response.ok) throw new Error(`refresh failed: ${response.status}`);
+      return (await response.json()) as TokenResponse;
+    })();
+    inFlightRefresh.set(refreshToken, request);
+    try {
+      return await request;
+    } finally {
+      inFlightRefresh.delete(refreshToken);
+    }
   }
 
   async function establishSession(context: APIContext, code: string, verifier: string, redirectUri: string): Promise<{ user: AuthUser; tokens: TokenResponse } | Response> {
